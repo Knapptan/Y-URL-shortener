@@ -99,22 +99,15 @@ func (r *InMemoryRepo) BatchDeleteByUserID(userID string, ids []string) error {
 	return nil
 }
 
-// CountURLs возвращает количество записей в in-memory хранилище.
-func (r *InMemoryRepo) CountURLs() (int, error) {
+// Counts возвращает количество URL и уникальных пользователей одним снимком.
+func (r *InMemoryRepo) Counts() (int, int, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return len(r.store), nil
-}
-
-// CountUsers возвращает количество уникальных userID.
-func (r *InMemoryRepo) CountUsers() (int, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	users := make(map[string]struct{})
+	users := make(map[string]struct{}, len(r.store))
 	for _, rec := range r.store {
 		if rec.UserID != "" {
 			users[rec.UserID] = struct{}{}
 		}
 	}
-	return len(users), nil
+	return len(r.store), len(users), nil
 }

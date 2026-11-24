@@ -18,7 +18,7 @@ type authResult struct {
 func authTestHandler(result *authResult) http.Handler {
 	return http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		result.called = true
-		result.userID, _ = r.Context().Value(UserIDKey).(string)
+		result.userID, _ = UserIDFromContext(r.Context())
 	})
 }
 

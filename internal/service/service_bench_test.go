@@ -9,7 +9,8 @@ import (
 
 // benchRepo — минимальная реализация URLRepository для бенчмарков.
 type benchRepo struct {
-	data map[string]model.URLRecord
+	data       map[string]model.URLRecord
+	countsFunc func() (int, int, error)
 }
 
 func newBenchRepo() *benchRepo {
@@ -56,18 +57,11 @@ func (r *benchRepo) BatchDeleteByUserID(userID string, ids []string) error {
 	return nil
 }
 
-func (r *benchRepo) CountURLs() (int, error) {
-	return len(r.data), nil
-}
-
-func (r *benchRepo) CountUsers() (int, error) {
-	users := make(map[string]struct{})
-	for _, rec := range r.data {
-		if rec.UserID != "" {
-			users[rec.UserID] = struct{}{}
-		}
+func (m *benchRepo) Counts() (int, int, error) {
+	if m.countsFunc != nil {
+		return m.countsFunc()
 	}
-	return len(users), nil
+	return 0, 0, nil
 }
 
 // BenchmarkShorten измеряет скорость создания короткого URL.

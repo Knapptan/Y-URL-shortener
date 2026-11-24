@@ -1,7 +1,6 @@
 package handler_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,7 +15,8 @@ import (
 
 // exampleRepo — детерминированный in-memory репозиторий для примеров.
 type exampleRepo struct {
-	urls map[string]model.URLRecord
+	urls       map[string]model.URLRecord
+	countsFunc func() (int, int, error)
 }
 
 func newExampleRepo() *exampleRepo {
@@ -73,21 +73,14 @@ func (r *exampleRepo) BatchDeleteByUserID(userID string, ids []string) error {
 
 // withUserID эмулирует middleware.AuthMiddleware.
 func withUserID(r *http.Request, userID string) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, userID))
+	return r.WithContext(middleware.ContextWithUserID(r.Context(), userID))
 }
 
-func (r *exampleRepo) CountURLs() (int, error) {
-	return len(r.urls), nil
-}
-
-func (r *exampleRepo) CountUsers() (int, error) {
-	users := make(map[string]struct{})
-	for _, rec := range r.urls {
-		if rec.UserID != "" {
-			users[rec.UserID] = struct{}{}
-		}
+func (m *exampleRepo) Counts() (int, int, error) {
+	if m.countsFunc != nil {
+		return m.countsFunc()
 	}
-	return len(users), nil
+	return 0, 0, nil
 }
 
 // ExampleURLHandler_CreateShortURL демонстрирует POST /.

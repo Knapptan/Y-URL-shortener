@@ -118,16 +118,16 @@ func (r *DBRepository) BatchDeleteByUserID(userID string, ids []string) error {
 	return err
 }
 
-// CountURLs возвращает количество строк в таблице short_urls.
-func (r *DBRepository) CountURLs() (int, error) {
-	var count int
-	err := r.db.QueryRow(`SELECT COUNT(*) FROM short_urls`).Scan(&count)
-	return count, err
-}
-
-// CountUsers возвращает количество уникальных непустых user_id.
-func (r *DBRepository) CountUsers() (int, error) {
-	var count int
-	err := r.db.QueryRow(`SELECT COUNT(DISTINCT user_id) FROM short_urls WHERE user_id IS NOT NULL AND user_id <> ''`).Scan(&count)
-	return count, err
+// Counts возвращает количество URL и уникальных пользователей одним запросом,
+// обеспечивая согласованный снимок данных.
+func (r *DBRepository) Counts() (int, int, error) {
+	var urls, users int
+	err := r.db.QueryRow(`
+		SELECT COUNT(*),
+		       COUNT(DISTINCT user_id) FILTER (WHERE user_id IS NOT NULL AND user_id <> '')
+		FROM short_urls`).Scan(&urls, &users)
+	if err != nil {
+		return 0, 0, err
+	}
+	return urls, users, nil
 }

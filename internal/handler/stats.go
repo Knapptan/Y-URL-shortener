@@ -3,7 +3,6 @@ package handler
 import (
 	"encoding/json"
 	"log/slog"
-	"net"
 	"net/http"
 
 	"github.com/Knapptan/Y-URL-shortener/internal/service"
@@ -16,53 +15,18 @@ type statsResponse struct {
 }
 
 // InternalStatsHandler — обработчик GET /api/internal/stats.
-// Доступен только клиентам из доверенной подсети (trusted_subnet).
+// Проверка доверенной подсети выполняется middleware.TrustedSubnet.
 type InternalStatsHandler struct {
-	service    *service.URLService
-	trustedNet *net.IPNet // nil, если trusted_subnet не задан
+	service *service.URLService
 }
 
 // NewInternalStatsHandler создаёт обработчик.
-// Если trustedSubnet == "" — доступ запрещён всем (403 на любой запрос).
-// Если trustedSubnet некорректный CIDR — возвращается ошибка.
-func NewInternalStatsHandler(svc *service.URLService, trustedSubnet string) (*InternalStatsHandler, error) {
-	h := &InternalStatsHandler{service: svc}
-	if trustedSubnet == "" {
-		return h, nil // trustedNet остаётся nil → все запросы 403
-	}
-	_, ipnet, err := net.ParseCIDR(trustedSubnet)
-	if err != nil {
-		return nil, err
-	}
-	h.trustedNet = ipnet
-	return h, nil
+func NewInternalStatsHandler(svc *service.URLService) *InternalStatsHandler {
+	return &InternalStatsHandler{service: svc}
 }
 
-// ServeHTTP проверяет X-Real-IP и возвращает статистику.
+// ServeHTTP возвращает агрегированную статистику.
 func (h *InternalStatsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.trustedNet == nil {
-		// trusted_subnet не задан → доступ запрещён всем.
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-
-	ipStr := r.Header.Get("X-Real-IP")
-	if ipStr == "" {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-
-	ip := net.ParseIP(ipStr)
-	if ip == nil {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-
-	if !h.trustedNet.Contains(ip) {
-		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
-	}
-
 	stats, err := h.service.Stats()
 	if err != nil {
 		slog.Error("Failed to get stats", "error", err)

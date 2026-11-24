@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,14 +24,18 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	_ "github.com/lib/pq"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 
 	"github.com/Knapptan/Y-URL-shortener/internal/audit"
 	"github.com/Knapptan/Y-URL-shortener/internal/cert"
 	"github.com/Knapptan/Y-URL-shortener/internal/config"
+	grpcserver "github.com/Knapptan/Y-URL-shortener/internal/grpcserver"
 	"github.com/Knapptan/Y-URL-shortener/internal/handler"
 	"github.com/Knapptan/Y-URL-shortener/internal/middleware"
 	"github.com/Knapptan/Y-URL-shortener/internal/repository"
 	"github.com/Knapptan/Y-URL-shortener/internal/service"
+	pb "github.com/Knapptan/Y-URL-shortener/proto"
 )
 
 // shutdownTimeout — максимальное время ожидания завершения активных запросов.
@@ -123,12 +129,8 @@ func Run(cfg *config.Config) error {
 	h := handler.NewURLHandler(svc, cfg.BaseURL, publisher)
 	pingHandler := handler.NewPingHandler(db)
 
-	// Обработчик внутренней статистики (только для доверенной подсети).
-	statsHandler, err := handler.NewInternalStatsHandler(svc, cfg.TrustedSubnet)
-	if err != nil {
-		slog.Error("Failed to init stats handler", "error", err, "subnet", cfg.TrustedSubnet)
-		return err
-	}
+	// Обработчик внутренней статистики — доступен только из доверенной подсети.
+	statsHandler := handler.NewInternalStatsHandler(svc)
 
 	// === Роутер ===
 	r := chi.NewRouter()
@@ -144,70 +146,126 @@ func Run(cfg *config.Config) error {
 	r.Get("/api/shorten/result/{correlation_id}", h.GetAsyncResult)
 	r.Get("/api/user/urls", h.GetUserURLs)
 	r.Delete("/api/user/urls", h.DeleteUserURLs)
-	// Статистика — после конкретных /api/..., но до catch-all /{id}.
-	r.Method(http.MethodGet, "/api/internal/stats", statsHandler)
+
+	if cfg.TrustedSubnet != "" {
+		_, ipnet, err := net.ParseCIDR(cfg.TrustedSubnet)
+		if err != nil {
+			return fmt.Errorf("parse trusted subnet %q: %w", cfg.TrustedSubnet, err)
+		}
+		r.Method(http.MethodGet, "/api/internal/stats",
+			middleware.TrustedSubnet(ipnet)(statsHandler))
+	} else {
+		slog.Info("stats endpoint disabled: trusted_subnet is not set")
+	}
 	r.Get("/{id}", h.RedirectToOriginal)
 
-	// === HTTP(S)-сервер ===
-	srv := &http.Server{
+	httpSrv := &http.Server{
 		Addr:              cfg.ServerAddress,
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	// Контекст, отменяемый по SIGTERM/SIGINT/SIGQUIT.
+	// === gRPC-сервер ===
+	var grpcSrv *grpc.Server
+	if cfg.GRPCAddress != "" {
+		srvOpts := []grpc.ServerOption{
+			grpc.UnaryInterceptor(grpcserver.AuthInterceptor(cfg.SecretKey)),
+		}
+		if cfg.EnableHTTPS {
+			tlsCfg, err := cert.ServerTLSConfig()
+			if err != nil {
+				return fmt.Errorf("grpc tls: %w", err)
+			}
+			srvOpts = append(srvOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
+		}
+		grpcSrv = grpc.NewServer(srvOpts...)
+		pb.RegisterShortenerServiceServer(grpcSrv, grpcserver.NewServer(svc, cfg.BaseURL, cfg.SecretKey))
+		slog.Info("gRPC server configured", "addr", cfg.GRPCAddress, "tls", cfg.EnableHTTPS)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(),
 		syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT)
 	defer stop()
 
-	// Запускаем сервер в фоновой горутине.
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- serve(srv, cfg.EnableHTTPS)
-	}()
+	errCh := make(chan error, 2)
 
-	// Ждём сигнал или фатальную ошибку сервера.
+	go func() { errCh <- serve(httpSrv, cfg.EnableHTTPS) }()
+
+	if grpcSrv != nil {
+		go func() {
+			lis, err := net.Listen("tcp", cfg.GRPCAddress)
+			if err != nil {
+				errCh <- fmt.Errorf("grpc listen: %w", err)
+				return
+			}
+			slog.Info("starting gRPC server", "addr", cfg.GRPCAddress)
+			if err := grpcSrv.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+				errCh <- err
+			}
+		}()
+	}
+
 	select {
 	case <-ctx.Done():
 		slog.Info("shutdown signal received, draining connections...")
 	case err := <-errCh:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, grpc.ErrServerStopped) {
 			return fmt.Errorf("server: %w", err)
 		}
-		return nil
 	}
 
-	// Graceful shutdown: перестаём принимать новые соединения,
-	// ждём завершения активных запросов (до shutdownTimeout).
+	// === Параллельный graceful shutdown ===
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("graceful shutdown failed, forcing close", "error", err)
-		_ = srv.Close()
+	var wg sync.WaitGroup
+	var httpErr error
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		httpErr = httpSrv.Shutdown(shutdownCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		if grpcSrv != nil {
+			grpcSrv.GracefulStop()
+		}
+	}()
+
+	waitDone := make(chan struct{})
+	go func() { wg.Wait(); close(waitDone) }()
+
+	select {
+	case <-waitDone:
+	case <-shutdownCtx.Done():
+		slog.Warn("shutdown timeout exceeded, forcing close")
+		_ = httpSrv.Close()
+		if grpcSrv != nil {
+			grpcSrv.Stop()
+		}
+		<-waitDone
+	}
+
+	if httpErr != nil &&
+		!errors.Is(httpErr, http.ErrServerClosed) &&
+		!errors.Is(httpErr, context.DeadlineExceeded) {
+		slog.Error("http graceful shutdown failed", "error", httpErr)
 	}
 
 	slog.Info("shutdown complete")
-
-	// Деферы выполнятся при выходе из Run:
-	// fileObserver.Close() — дождётся записи всех событий в файл;
-	// httpObserver.Close() — дождётся отправки всех событий;
-	// db.Close() — закроет соединения с БД.
 	return nil
 }
 
 // serve запускает сервер в HTTP или HTTPS режиме.
 func serve(srv *http.Server, useTLS bool) error {
 	if useTLS {
-		c, err := cert.GenerateSelfSigned()
+		tlsCfg, err := cert.ServerTLSConfig()
 		if err != nil {
-			return fmt.Errorf("generate cert: %w", err)
+			return fmt.Errorf("tls config: %w", err)
 		}
-		srv.TLSConfig = &tls.Config{
-			Certificates: []tls.Certificate{c},
-			MinVersion:   tls.VersionTLS12,
-		}
-		ln, err := tls.Listen("tcp", srv.Addr, srv.TLSConfig)
+		srv.TLSConfig = tlsCfg
+		ln, err := tls.Listen("tcp", srv.Addr, tlsCfg)
 		if err != nil {
 			return fmt.Errorf("tls listen: %w", err)
 		}

@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -26,8 +25,7 @@ type mockRepo struct {
 	getByOriginalURLFunc  func(string) (string, model.URLRecord, bool, error)
 	getByUserIDFunc       func(string) ([]model.URLRecord, error)
 	batchDeleteByUserFunc func(string, []string) error
-	countURLsFunc         func() (int, error) // NEW
-	countUsersFunc        func() (int, error) // NEW
+	countsFunc            func() (int, int, error)
 }
 
 func (m *mockRepo) Save(id string, record model.URLRecord) error {
@@ -42,18 +40,11 @@ func (m *mockRepo) SaveBatch(batch map[string]model.URLRecord) error {
 	return m.saveBatchFunc(batch)
 }
 
-func (m *mockRepo) CountURLs() (int, error) {
-	if m.countURLsFunc != nil {
-		return m.countURLsFunc()
+func (m *mockRepo) Counts() (int, int, error) {
+	if m.countsFunc != nil {
+		return m.countsFunc()
 	}
-	return 0, nil
-}
-
-func (m *mockRepo) CountUsers() (int, error) {
-	if m.countUsersFunc != nil {
-		return m.countUsersFunc()
-	}
-	return 0, nil
+	return 0, 0, nil
 }
 
 type recordingObserver struct {
@@ -97,7 +88,7 @@ func (m *mockRepo) BatchDeleteByUserID(userID string, ids []string) error {
 }
 
 func withUserID(r *http.Request, userID string) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), middleware.UserIDKey, userID))
+	return r.WithContext(middleware.ContextWithUserID(r.Context(), userID))
 }
 
 func TestHandler_CreateShortURL(t *testing.T) {
