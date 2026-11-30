@@ -1,24 +1,23 @@
 // Package grpcserver реализует gRPC-сервер сервиса сокращения URL.
-// Бизнес-логика делегируется service.URLService — тому же, что использует HTTP.
+// Аутентификация выполняется AuthInterceptor: интерсептор верифицирует
+// подпись и кладёт userID в контекст через middleware.ContextWithUserID.
+// Хендлеры только читают userID из контекста.
 package grpcserver
 
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/Knapptan/Y-URL-shortener/internal/auth"
+	"github.com/Knapptan/Y-URL-shortener/internal/middleware"
 	"github.com/Knapptan/Y-URL-shortener/internal/model"
 	"github.com/Knapptan/Y-URL-shortener/internal/service"
 	pb "github.com/Knapptan/Y-URL-shortener/proto"
 )
 
 // urlService — минимальный контракт бизнес-логики, нужный gRPC-фасаду.
-// Реализация по умолчанию — *service.URLService (передаётся из app.Run).
 type urlService interface {
 	Shorten(originalURL, userID string) (string, bool, error)
 	GetOriginal(id string) (string, bool, bool, error)
@@ -30,43 +29,19 @@ type Server struct {
 	pb.UnimplementedShortenerServiceServer
 	svc     urlService
 	baseURL string
-	secret  string // HMAC-секрет для проверки user_id (тот же, что в cookie)
 }
 
 // NewServer создаёт gRPC-сервер.
-// secret — cfg.SecretKey из конфигурации приложения.
-func NewServer(svc urlService, baseURL, secret string) *Server {
-	return &Server{svc: svc, baseURL: baseURL, secret: secret}
-}
-
-// extractUserID извлекает и верифицирует user_id из metadata.authorization.
-// Поддерживаемые форматы: "<userID>:<sig>", "user_id=<...>", "Bearer <...>".
-func (s *Server) extractUserID(ctx context.Context) (string, error) {
-	md, ok := metadata.FromIncomingContext(ctx)
-	if !ok {
-		return "", status.Error(codes.Unauthenticated, "missing metadata")
-	}
-	values := md.Get("authorization")
-	if len(values) == 0 {
-		return "", status.Error(codes.Unauthenticated, "missing authorization")
-	}
-
-	raw := strings.TrimSpace(values[0])
-	raw = strings.TrimPrefix(raw, "Bearer ")
-	raw = strings.TrimPrefix(raw, "user_id=")
-
-	userID, err := auth.VerifyUserID(raw, s.secret)
-	if err != nil || userID == "" {
-		return "", status.Error(codes.Unauthenticated, "invalid authorization")
-	}
-	return userID, nil
+// secret не нужен — HMAC-проверка в AuthInterceptor.
+func NewServer(svc urlService, baseURL string) *Server {
+	return &Server{svc: svc, baseURL: baseURL}
 }
 
 // ShortenURL сокращает URL текущего пользователя.
 func (s *Server) ShortenURL(ctx context.Context, req *pb.URLShortenRequest) (*pb.URLShortenResponse, error) {
-	userID, err := s.extractUserID(ctx)
-	if err != nil {
-		return nil, err
+	userID, ok := middleware.UserIDFromContext(ctx)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "unauthorized")
 	}
 
 	id, _, err := s.svc.Shorten(req.GetUrl(), userID)
@@ -94,9 +69,9 @@ func (s *Server) ExpandURL(_ context.Context, req *pb.URLExpandRequest) (*pb.URL
 
 // ListUserURLs возвращает все не удалённые URL текущего пользователя.
 func (s *Server) ListUserURLs(ctx context.Context, _ *pb.ListUserURLsRequest) (*pb.UserURLsResponse, error) {
-	userID, err := s.extractUserID(ctx)
-	if err != nil {
-		return nil, err
+	userID, ok := middleware.UserIDFromContext(ctx)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "unauthorized")
 	}
 
 	records, err := s.svc.GetUserURLs(userID)
@@ -114,7 +89,7 @@ func (s *Server) ListUserURLs(ctx context.Context, _ *pb.ListUserURLsRequest) (*
 	return builder.Build(), nil
 }
 
-// toStatus маппит ошибку сервиса в gRPC-статус, не раскрывая клиенту детали.
+// toStatus маппит ошибку сервиса в gRPC-статус.
 func toStatus(err error) error {
 	switch {
 	case errors.Is(err, service.ErrEmptyURL):

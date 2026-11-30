@@ -57,9 +57,9 @@ func (r *benchRepo) BatchDeleteByUserID(userID string, ids []string) error {
 	return nil
 }
 
-func (m *benchRepo) Counts() (int, int, error) {
-	if m.countsFunc != nil {
-		return m.countsFunc()
+func (r *benchRepo) Counts() (int, int, error) {
+	if r.countsFunc != nil {
+		return r.countsFunc()
 	}
 	return 0, 0, nil
 }

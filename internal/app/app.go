@@ -179,7 +179,7 @@ func Run(cfg *config.Config) error {
 			srvOpts = append(srvOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
 		}
 		grpcSrv = grpc.NewServer(srvOpts...)
-		pb.RegisterShortenerServiceServer(grpcSrv, grpcserver.NewServer(svc, cfg.BaseURL, cfg.SecretKey))
+		pb.RegisterShortenerServiceServer(grpcSrv, grpcserver.NewServer(svc, cfg.BaseURL))
 		slog.Info("gRPC server configured", "addr", cfg.GRPCAddress, "tls", cfg.EnableHTTPS)
 	}
 

@@ -8,6 +8,11 @@ import (
 	"github.com/Knapptan/Y-URL-shortener/internal/service"
 )
 
+// statsService — минимальный контракт бизнес-логики, нужный stats-хендлеру.
+type statsService interface {
+	Stats() (service.Stats, error)
+}
+
 // statsResponse — тело ответа GET /api/internal/stats.
 type statsResponse struct {
 	URLs  int `json:"urls"`
@@ -17,11 +22,11 @@ type statsResponse struct {
 // InternalStatsHandler — обработчик GET /api/internal/stats.
 // Проверка доверенной подсети выполняется middleware.TrustedSubnet.
 type InternalStatsHandler struct {
-	service *service.URLService
+	service statsService
 }
 
 // NewInternalStatsHandler создаёт обработчик.
-func NewInternalStatsHandler(svc *service.URLService) *InternalStatsHandler {
+func NewInternalStatsHandler(svc statsService) *InternalStatsHandler {
 	return &InternalStatsHandler{service: svc}
 }
 

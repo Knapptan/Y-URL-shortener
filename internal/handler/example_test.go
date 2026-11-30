@@ -76,9 +76,9 @@ func withUserID(r *http.Request, userID string) *http.Request {
 	return r.WithContext(middleware.ContextWithUserID(r.Context(), userID))
 }
 
-func (m *exampleRepo) Counts() (int, int, error) {
-	if m.countsFunc != nil {
-		return m.countsFunc()
+func (r *exampleRepo) Counts() (int, int, error) {
+	if r.countsFunc != nil {
+		return r.countsFunc()
 	}
 	return 0, 0, nil
 }
