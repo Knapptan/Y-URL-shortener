@@ -98,3 +98,16 @@ func (r *InMemoryRepo) BatchDeleteByUserID(userID string, ids []string) error {
 	}
 	return nil
 }
+
+// Counts возвращает количество URL и уникальных пользователей одним снимком.
+func (r *InMemoryRepo) Counts() (int, int, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	users := make(map[string]struct{}, len(r.store))
+	for _, rec := range r.store {
+		if rec.UserID != "" {
+			users[rec.UserID] = struct{}{}
+		}
+	}
+	return len(r.store), len(users), nil
+}

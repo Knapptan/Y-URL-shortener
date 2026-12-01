@@ -52,3 +52,16 @@ func GenerateSelfSigned() (tls.Certificate, error) {
 		PrivateKey:  priv,
 	}, nil
 }
+
+// ServerTLSConfig возвращает *tls.Config с самоподписанным сертификатом
+// для localhost. Используется и HTTP, и gRPC-серверами при EnableHTTPS=true.
+func ServerTLSConfig() (*tls.Config, error) {
+	c, err := GenerateSelfSigned()
+	if err != nil {
+		return nil, fmt.Errorf("generate cert: %w", err)
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{c},
+		MinVersion:   tls.VersionTLS12,
+	}, nil
+}

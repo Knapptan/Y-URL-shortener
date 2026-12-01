@@ -19,6 +19,7 @@ type mockRepo struct {
 	getByOriginalURLFunc func(string) (string, model.URLRecord, bool, error)
 	getByUserIDFunc      func(string) ([]model.URLRecord, error)
 	batchDeleteFunc      func(string, []string) error
+	countsFunc           func() (int, int, error)
 }
 
 func (m *mockRepo) Save(id string, record model.URLRecord) error {
@@ -61,6 +62,13 @@ func (m *mockRepo) BatchDeleteByUserID(userID string, ids []string) error {
 		return m.batchDeleteFunc(userID, ids)
 	}
 	return nil
+}
+
+func (m *mockRepo) Counts() (int, int, error) {
+	if m.countsFunc != nil {
+		return m.countsFunc()
+	}
+	return 0, 0, nil
 }
 
 func TestShorten(t *testing.T) {

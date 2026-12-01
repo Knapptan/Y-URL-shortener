@@ -117,3 +117,17 @@ func (r *DBRepository) BatchDeleteByUserID(userID string, ids []string) error {
 	_, err := r.db.Exec(query, pq.Array(ids), userID)
 	return err
 }
+
+// Counts возвращает количество URL и уникальных пользователей одним запросом,
+// обеспечивая согласованный снимок данных.
+func (r *DBRepository) Counts() (int, int, error) {
+	var urls, users int
+	err := r.db.QueryRow(`
+		SELECT COUNT(*),
+		       COUNT(DISTINCT user_id) FILTER (WHERE user_id IS NOT NULL AND user_id <> '')
+		FROM short_urls`).Scan(&urls, &users)
+	if err != nil {
+		return 0, 0, err
+	}
+	return urls, users, nil
+}

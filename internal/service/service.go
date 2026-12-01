@@ -14,6 +14,15 @@ import (
 	"github.com/Knapptan/Y-URL-shortener/internal/repository"
 )
 
+// Sentinel-ошибки бизнес-логики. Возвращаются из сервисных методов,
+// чтобы вызывающий слой мог маппить их в HTTP/gRPC-коды без разбора текста.
+var (
+	ErrEmptyURL    = errors.New("empty URL")
+	ErrEmptyUserID = errors.New("empty user ID")
+	ErrEmptyBatch  = errors.New("empty batch")
+	ErrEmptyCorrID = errors.New("empty correlation_id")
+)
+
 // URLService предоставляет бизнес-логику для работы с URL.
 type URLService struct {
 	repo    repository.URLRepository
@@ -34,6 +43,12 @@ type BatchItem struct {
 type BatchResult struct {
 	CorrelationID string
 	ShortURL      string
+}
+
+// Stats — агрегированная статистика сервиса.
+type Stats struct {
+	URLs  int
+	Users int
 }
 
 // NewURLService создаёт новый экземпляр URLService.
@@ -57,7 +72,7 @@ func (s *URLService) generateShortID() (string, error) {
 func (s *URLService) Shorten(originalURL, userID string) (string, bool, error) {
 	originalURL = strings.TrimSpace(originalURL)
 	if originalURL == "" {
-		return "", false, errors.New("empty URL")
+		return "", false, ErrEmptyURL
 	}
 
 	existingID, _, ok, err := s.repo.GetByOriginalURL(originalURL)
@@ -106,7 +121,7 @@ func (s *URLService) GetOriginal(id string) (string, bool, bool, error) {
 // ShortenBatch обрабатывает пакетный запрос.
 func (s *URLService) ShortenBatch(items []BatchItem, userID string) ([]BatchResult, error) {
 	if len(items) == 0 {
-		return nil, errors.New("empty batch")
+		return nil, ErrEmptyBatch
 	}
 
 	batch := make(map[string]model.URLRecord, len(items))
@@ -158,7 +173,7 @@ func (s *URLService) ShortenBatch(items []BatchItem, userID string) ([]BatchResu
 // GetUserURLs возвращает все неудалённые URL пользователя.
 func (s *URLService) GetUserURLs(userID string) ([]model.URLRecord, error) {
 	if userID == "" {
-		return nil, errors.New("empty user ID")
+		return nil, ErrEmptyUserID
 	}
 	records, err := s.repo.GetByUserID(userID)
 	if err != nil {
@@ -177,7 +192,7 @@ func (s *URLService) GetUserURLs(userID string) ([]model.URLRecord, error) {
 // и обрабатывая их параллельно (паттерн fanIn).
 func (s *URLService) DeleteURLs(userID string, ids []string) error {
 	if userID == "" {
-		return errors.New("empty user ID")
+		return ErrEmptyUserID
 	}
 	if len(ids) == 0 {
 		return nil
@@ -225,13 +240,13 @@ func (s *URLService) DeleteURLs(userID string, ids []string) error {
 func (s *URLService) AsyncShorten(url, correlationID, userID string) (*model.AsyncJob, bool, error) {
 	url = strings.TrimSpace(url)
 	if url == "" {
-		return nil, false, errors.New("empty URL")
+		return nil, false, ErrEmptyURL
 	}
 	if correlationID == "" {
-		return nil, false, errors.New("empty correlation_id")
+		return nil, false, ErrEmptyCorrID
 	}
 	if userID == "" {
-		return nil, false, errors.New("empty user ID")
+		return nil, false, ErrEmptyUserID
 	}
 
 	// Если URL уже есть в хранилище — возвращаем готовую задачу.
@@ -310,4 +325,14 @@ func (s *URLService) GetAsyncJob(correlationID string) (*model.AsyncJob, bool) {
 	// Возвращаем копию, чтобы избежать гонок данных
 	copyJob := *job
 	return &copyJob, true
+}
+
+// Stats возвращает количество URL и уникальных пользователей.
+// Согласованность обеспечивает repository.Counts (один снимок).
+func (s *URLService) Stats() (Stats, error) {
+	urls, users, err := s.repo.Counts()
+	if err != nil {
+		return Stats{}, err
+	}
+	return Stats{URLs: urls, Users: users}, nil
 }

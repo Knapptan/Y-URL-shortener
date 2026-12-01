@@ -156,3 +156,16 @@ func (r *FileRepository) BatchDeleteByUserID(userID string, ids []string) error 
 	}
 	return r.saveToFile()
 }
+
+// Counts возвращает количество URL и уникальных пользователей одним снимком.
+func (r *FileRepository) Counts() (int, int, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	users := make(map[string]struct{}, len(r.data))
+	for _, rec := range r.data {
+		if rec.UserID != "" {
+			users[rec.UserID] = struct{}{}
+		}
+	}
+	return len(r.data), len(users), nil
+}

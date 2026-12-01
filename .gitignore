@@ -32,3 +32,4 @@ coverage.out
 config.json
 # binaries
 staticlint
+storage.json

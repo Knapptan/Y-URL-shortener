@@ -86,8 +86,7 @@ func NewURLHandler(svc *service.URLService, baseURL string, publisher EventPubli
 }
 
 func getUserID(r *http.Request) (string, bool) {
-	userID, ok := r.Context().Value(middleware.UserIDKey).(string)
-	return userID, ok && userID != ""
+	return middleware.UserIDFromContext(r.Context())
 }
 
 // notifyAudit публикует событие аудита для успешно обработанного запроса.

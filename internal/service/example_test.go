@@ -9,7 +9,8 @@ import (
 
 // exampleRepo — детерминированный репозиторий для примеров.
 type exampleRepo struct {
-	urls map[string]model.URLRecord
+	urls       map[string]model.URLRecord
+	countsFunc func() (int, int, error)
 }
 
 func newExampleRepo() *exampleRepo {
@@ -50,6 +51,13 @@ func (r *exampleRepo) GetByUserID(userID string) ([]model.URLRecord, error) {
 
 func (r *exampleRepo) BatchDeleteByUserID(userID string, ids []string) error {
 	return nil
+}
+
+func (r *exampleRepo) Counts() (int, int, error) {
+	if r.countsFunc != nil {
+		return r.countsFunc()
+	}
+	return 0, 0, nil
 }
 
 // ExampleURLService_GetOriginal демонстрирует получение оригинального URL по ID.

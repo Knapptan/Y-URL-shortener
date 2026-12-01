@@ -23,4 +23,5 @@ type URLRepository interface {
 	GetByOriginalURL(originalURL string) (string, model.URLRecord, bool, error)
 	GetByUserID(userID string) ([]model.URLRecord, error)
 	BatchDeleteByUserID(userID string, ids []string) error
+	Counts() (urls, users int, err error)
 }
